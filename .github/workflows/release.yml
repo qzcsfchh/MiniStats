@@ -26,7 +26,11 @@ concurrency:
 jobs:
   release:
     name: Build, tag and publish
-    runs-on: macos-14
+    # macOS 14 hosted runners were retired on 2026-11-02; macos-14 labels now
+    # fail with "macos-14-arm64-us-default is not supported". Pin macos-15
+    # (Apple Silicon) for deterministic releases; it cross-compiles x86_64
+    # via `swift build --arch` just like the previous image.
+    runs-on: macos-15
 
     steps:
       - name: Checkout
