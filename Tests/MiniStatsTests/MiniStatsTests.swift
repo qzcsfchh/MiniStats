@@ -576,6 +576,30 @@ final class LoginItemSettingsTests: XCTestCase {
         XCTAssertEqual(item?.state, .off)
         XCTAssertNotNil(capturedError)
     }
+
+    /// Verifies that simply constructing the controller and exercising its
+    /// menu never creates an `NSStatusItem`. Creating one requires a Window
+    /// Server connection, which is unavailable in headless CI and aborts with
+    /// `CGSConnectionByID` (signal 6); the status item must stay lazy.
+    func testStatusItemIsNotCreatedWithoutStart() {
+        let settings = MonitorSettings(defaults: defaults)
+        let engine = MetricsEngine(settings: settings) { _ in }
+        var factoryCalls = 0
+
+        let controller = StatusBarController(
+            settings: settings,
+            engine: engine,
+            loginItemManager: MockLoginItemController(),
+            statusItemFactory: {
+                factoryCalls += 1
+                fatalError("Status item factory must not run in headless tests")
+            }
+        )
+
+        let menu = controller.makeSettingsMenu()
+        XCTAssertNotNil(menu.items.first { $0.title == "Launch at Login" })
+        XCTAssertEqual(factoryCalls, 0)
+    }
 }
 
 /// Tests for the SMAppService-backed production login-item manager.

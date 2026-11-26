@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         self.engine = engine
 
+        statusBarController?.start()
         engine.start()
     }
 }

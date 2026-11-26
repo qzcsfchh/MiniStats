@@ -5,8 +5,24 @@ import AppKit
 /// plus the right-click settings menu.
 final class StatusBarController: NSObject, NSMenuDelegate {
 
-    /// Underlying menu bar item.
-    private let statusItem: NSStatusItem
+    /// Factory that creates the underlying menu bar status item. It is
+    /// injected so unit tests can construct the controller without touching
+    /// the Window Server: `NSStatusBar.system` aborts (CGSConnection not
+    /// initialized) in headless CI sessions.
+    private let statusItemFactory: () -> NSStatusItem
+
+    /// Underlying menu bar item, created lazily on first GUI-only use so
+    /// tests that only exercise menu/launch-at-login logic never initialize
+    /// a Window Server connection.
+    private lazy var statusItem: NSStatusItem = {
+        let item = statusItemFactory()
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(statusItemClicked(_:))
+            button.sendAction(on: [.leftMouseDown, .leftMouseUp, .rightMouseUp])
+        }
+        return item
+    }()
 
     /// Persisted monitor configuration.
     private let settings: MonitorSettings
@@ -43,25 +59,24 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self?.presentLoginItemError(error)
     }
 
-    /// Creates the controller and configures the status item.
+    /// Creates the controller without initializing the menu bar item.
     /// - Parameters:
     ///   - settings: Monitor configuration.
     ///   - engine: Sampling engine for detail popovers.
     ///   - loginItemManager: Launch-at-login controller, overridable in tests.
+    ///   - statusItemFactory: Closure that vends the status item; defaults to
+    ///     the system menu bar item and is only invoked lazily on first use.
     init(settings: MonitorSettings,
          engine: MetricsEngine,
-         loginItemManager: LoginItemControlling = LoginItemManager()) {
+         loginItemManager: LoginItemControlling = LoginItemManager(),
+         statusItemFactory: @escaping () -> NSStatusItem = {
+             NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+         }) {
         self.settings = settings
         self.engine = engine
         self.loginItemManager = loginItemManager
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.statusItemFactory = statusItemFactory
         super.init()
-
-        if let button = statusItem.button {
-            button.target = self
-            button.action = #selector(statusItemClicked(_:))
-            button.sendAction(on: [.leftMouseDown, .leftMouseUp, .rightMouseUp])
-        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -81,7 +96,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             name: NSPopover.didCloseNotification,
             object: nil
         )
+    }
 
+    /// Activates the menu bar presence by forcing lazy status item creation
+    /// and the first image render. Called once by the app delegate; unit
+    /// tests omit it so they never open a Window Server connection.
+    func start() {
+        _ = statusItem
         rebuildImage()
     }
 
