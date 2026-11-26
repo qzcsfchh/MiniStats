@@ -1,0 +1,101 @@
+name: Release
+
+# Manual dispatch builds a release from a version input and creates the
+# matching git tag; pushing a v* tag re-runs the same packaging and publishes
+# (or refreshes) the GitHub Release without trying to recreate the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic version without leading "v", e.g. 1.2.3'
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+# Cancel superseded runs for the same release while letting distinct versions
+# run in parallel.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Build, tag and publish
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history so existing release tags can be detected locally.
+          fetch-depth: 0
+
+      - name: Resolve version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            RAW_VERSION="${{ github.event.inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+          fi
+          # Accept both "1.2.3" and "v1.2.3" inputs, then normalize.
+          VERSION="${RAW_VERSION#v}"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::Version must not be empty"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+          echo "Resolved release: v$VERSION (tag target)"
+
+      - name: Create and push tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists, reusing it"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
+
+      - name: Run tests
+        run: swift test
+
+      - name: Build per-arch bundles and images
+        run: ./build.sh
+        env:
+          MARKETING_VERSION: ${{ env.VERSION }}
+          BUILD_NUMBER: ${{ github.run_number }}
+
+      - name: Verify stamped versions
+        run: |
+          for ARCH in arm64 x86_64; do
+            PLIST="build/MiniStats_${ARCH}.app/Contents/Info.plist"
+            STAMPED="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
+            echo "$ARCH marketing version: $STAMPED"
+            test "$STAMPED" = "$VERSION"
+          done
+
+      - name: Publish GitHub Release
+        run: |
+          ARTIFACTS=(
+            "build/MiniStats_arm64_${VERSION}.dmg"
+            "build/MiniStats_x86_64_${VERSION}.dmg"
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists, replacing artifacts"
+            gh release upload "$TAG" "${ARTIFACTS[@]}" --clobber
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --generate-notes \
+              "${ARTIFACTS[@]}"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,16 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+Package.resolved
+
+# Packaged app bundles and distribution images
+build/
+
+# macOS metadata
+.DS_Store
+
+# Xcode user data
+xcuserdata/
+*.xcuserstate
+.trae/
